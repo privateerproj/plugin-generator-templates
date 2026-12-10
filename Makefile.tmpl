@@ -1,8 +1,35 @@
 PACKNAME={{ .ServiceName }}
-BUILD_FLAGS=-X 'main.GitCommitHash=`git rev-parse --short HEAD`' -X 'main.BuiltAt=`date +%FT%T%z`'
-BUILD_WIN=@env GOOS=windows GOARCH=amd64 go build -o $(PACKNAME).exe
-BUILD_LINUX=@env GOOS=linux GOARCH=amd64 go build -o $(PACKNAME)
-BUILD_MAC=@env GOOS=darwin GOARCH=amd64 go build -o $(PACKNAME)-darwin
+
+# Detect Windows cmd.exe vs a POSIX shell (Linux/macOS or Windows with sh.exe on PATH).
+# On Windows, GNU Make sets $(SHELL) to "sh.exe" by default even when sh.exe is
+# absent and Make falls back to cmd.exe, so probe %ComSpec% expansion directly.
+# Mirrors pvtr's Makefile (privateerproj/pvtr#429).
+override IS_CMD :=
+ifeq ($(OS),Windows_NT)
+ifneq ($(findstring cmd.exe,$(subst CMD.EXE,cmd.exe,$(shell echo %ComSpec%))),)
+	override IS_CMD := 1
+endif
+endif
+
+# Build metadata is resolved here by make, never left to the recipe shell:
+# cmd.exe does no backtick substitution, so it would stamp the commands
+# themselves into the binary, and its `date` is not the POSIX one.
+ifdef IS_CMD
+	GIT_COMMIT := $(shell git rev-parse --short HEAD 2>NUL)
+	BUILT_AT := $(shell powershell -NoProfile -Command "(Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')" 2>NUL)
+	BUILD_TARGET = @set "GOOS=$(1)" && set "GOARCH=$(2)" && go build -o $(3)
+else
+	GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null)
+	BUILT_AT := $(shell date +%FT%T%z 2>/dev/null)
+	BUILD_TARGET = @GOOS=$(1) GOARCH=$(2) go build -o $(3)
+endif
+
+# A value that cannot be resolved (no git, or no commit yet in a freshly
+# generated plugin) is left out, so main.go keeps its empty default.
+BUILD_FLAGS=$(strip $(if $(GIT_COMMIT),-X 'main.GitCommitHash=$(GIT_COMMIT)') $(if $(BUILT_AT),-X 'main.BuiltAt=$(BUILT_AT)'))
+BUILD_WIN=$(call BUILD_TARGET,windows,amd64,$(PACKNAME).exe)
+BUILD_LINUX=$(call BUILD_TARGET,linux,amd64,$(PACKNAME))
+BUILD_MAC=$(call BUILD_TARGET,darwin,amd64,$(PACKNAME)-darwin)
 
 .PHONY: release release-candidate binary build package test tidy test-cov \
 	release-nix release-win release-mac
@@ -34,8 +61,13 @@ tidy:
 test-cov:
 	@echo "Running tests and generating coverage output ..."
 	@go test ./... -coverprofile coverage.out -covermode count
-	@sleep 2 # Sleeping to allow for coverage.out file to get generated
-	@echo "Current test coverage : $(shell go tool cover -func=coverage.out | grep total | grep -Eo '[0-9]+\.[0-9]+') %"
+# Read coverage.out when this line runs. A $(shell ...) here was expanded by
+# make before `go test` ran, so it printed the previous run's figure, or none.
+ifdef IS_CMD
+	@go tool cover -func=coverage.out | findstr "total:"
+else
+	@echo "Current test coverage : $$(go tool cover -func=coverage.out | grep total | grep -Eo '[0-9]+\.[0-9]+') %"
+endif
 
 release-candidate: tidy test
 	@echo "  >  Building release candidate for Linux..."

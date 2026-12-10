@@ -93,6 +93,36 @@ jobs:
           go build ./...
           go vet ./...
 
+      # BUILD_FLAGS must be resolved by make itself. Anything left for the
+      # recipe shell to expand (backticks, $(...)) works under sh, but under
+      # cmd.exe on Windows it reaches go build as literal text and is stamped
+      # into the binary (privateerproj/pvtr#428).
+      - name: make build stamps resolved build metadata
+        working-directory: generated
+        run: |
+          build_flags() {
+            printf '%s\n' "print-build-flags: ; \$(info \$(BUILD_FLAGS))@:" \
+              | make -s --no-print-directory -f Makefile -f - print-build-flags
+          }
+
+          git init -q
+          git add -A
+          git -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m smoke
+
+          flags=$(build_flags)
+          echo "BUILD_FLAGS: $flags"
+          case "$flags" in
+            *\`* | *\$\(*)
+              echo "::error::BUILD_FLAGS still needs a shell to expand it"
+              exit 1
+              ;;
+          esac
+
+          make build
+          version=$(./smokeplugin version --verbose)
+          echo "$version"
+          grep -Eqx "Commit:[[:space:]]+$(git rev-parse --short HEAD)[[:space:]]*" <<<"$version"
+
       - name: confirm the generated binary runs
         working-directory: generated
         run: |
