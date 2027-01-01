@@ -44,7 +44,7 @@ func main() {
 	orchestrator := &pluginkit.EvaluationOrchestrator{
 		PluginName:    PluginName,
 		PluginVersion: Version,
-		PluginUri:     "github.com/{{ .Organization }}/{{ .ServiceName }}",
+		PluginUri:     "https://github.com/{{ .Organization }}/{{ .ServiceName }}",
 		// Publisher and License are inert at run time and required only to publish
 		// to grc.store: Publisher is your grc.store namespace, License an SPDX expression.
 		Publisher: "",
